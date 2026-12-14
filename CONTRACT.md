@@ -26,7 +26,7 @@ S-INV publishes two levels:
 | unique_id (system) | `sinv:1:site:<role>` | `sinv:1:site:power_solar` |
 | unique_id (device role) | `sinv:1:<device_serial_lower>:<role>` | `sinv:1:apcdjqd0g19200073:power_solar_mppt_01` |
 | unique_id (vendor) | `sinv:1:<device_serial_lower>:<vendor>:<key>` | `sinv:1:apcdjqd0g19200073:anker:wifi_signal` |
-| State attributes (device roles) | `sinv_contract`, `sinv_role`, `sinv_device_index`, `sinv_vendor` | `sinv_role: power_solar_mppt_01` |
+| State attributes (device roles) | `sinv_contract`, `sinv_role`, `sinv_device_index`, `sinv_vendor`; `sinv_ac_source: device` on `power_inverter_ac_output` and `power_ac_net` of an APsystems EZ1 (value taken from the device's own channel sum) | `sinv_role: power_solar_mppt_01` |
 | State attributes (system) | `sinv_contract`, `sinv_role`, `sinv_aggregation`, `sinv_sources`; `sinv_derived: true` when the value is calculated; continued lifetime totals also carry `sinv_source` and `sinv_source_offset`; `sinv_missing_sources` while missing device values are replaced | `sinv_sources: [sensor.sinv_iv01_power_solar]` |
 
 The device index is assigned per class in order of first discovery and never changes afterwards. One device can carry
@@ -216,6 +216,26 @@ derived. The value is recomputed on every change of an input. A derived flow car
 `sinv_derived: true`, `sinv_aggregation: derived` and `sinv_sources` listing the device
 entities of those inputs, including foreign `power_ac_net` when the house rule uses it.
 
+When the installation includes a non-solar AC source (for example an APsystems EZ1 with
+battery-input firmware `_b`), known AC power of unknown origin (`O`) is allocated after proven
+solar and proven battery discharge: `O` covers remaining house demand first, and any unused
+remainder covers at most the open battery charge demand. Each watt of `O` is counted once.
+Because the origin of `O` is not proven as solar or battery, the sum of proven origin flows
+(`power_solar_to_house`, `power_battery_to_house`, `power_grid_to_house`) can be smaller than
+`power_house`, and a linked DC-side storage leaves `power_battery_to_house` unavailable. Missing
+non-solar AC readings or an unresolved storage link leave the affected derived sums and flows
+unavailable without hold or zero replacement. While a non-solar net value is missing or a
+storage link is unresolved, `power_house` uses the owner's value alone; derived flows stay
+unavailable. Derived house energy (`energy_house_today`, `energy_house_total`) is unavailable
+when a non-solar AC source is present; a direct house meter and its daily derivation remain
+valid.
+
+The installation always publishes the default-enabled non-numeric system entity
+`sinv:1:site:flow_status` (`sensor.sinv_flow_status`, enum `complete` / `incomplete` /
+`unresolved`) with `sinv_flow_status_version: 1` and two explicit boolean attributes
+`sinv_flow_allocation_complete` and `sinv_has_non_solar_ac`. It depends on the installation
+configuration and remains readable even when individual devices are offline.
+
 The split is an approximation. Devices are polled at different moments, and conversion
 losses are not measured, so the parts need not match a physical meter. A measured flow
 always wins over this approximation.
@@ -254,7 +274,7 @@ IDs are renamed to `sinv_<class><nn>_<role>`. Entity IDs chosen by the user are 
 | `current_solar_mppt_NN` | A | sensor | PV current of input NN |
 | `energy_solar_total`, `energy_solar_today` | kWh | sensor | vendor counter when the device reports it; otherwise integrated from live DC power on that device (`sinv_derived`, `sinv_dc_source`). A vendor total without a day counter gets today as the rise of that total since local midnight. The installation values are the sums of the device values |
 | `power_inverter_ac_output` | W | sensor | AC output of the inverter |
-| `power_ac_net` | W | sensor | net AC power of a device: positive = delivered into the house grid, negative = drawn from it. Published only where the sign is unambiguous: Hoymiles and Enphase microinverters (= AC output), Fronius inverters without battery (= PAC, 0 while asleep) and Zendure (AC output − AC input); hybrid inverters do not publish it |
+| `power_ac_net` | W | sensor | net AC power of a device: positive = delivered into the house grid, negative = drawn from it. Published only where the sign is unambiguous: Hoymiles and Enphase microinverters (= AC output), APsystems EZ1 microinverters (= sum of the channel powers, `sinv_ac_source: device`, or `device_non_solar` on `_b` battery-input firmware), Fronius inverters without battery (= PAC, 0 while asleep) and Zendure (AC output − AC input); hybrid inverters do not publish it |
 | `voltage_grid`, `frequency_grid` | V, Hz | sensor | grid quality at the inverter |
 | `temperature_inverter` | °C | sensor | |
 | `state_grid_export_allowed` | on/off | binary_sensor, switch | grid export permitted |
@@ -390,7 +410,7 @@ and is otherwise `unknown`.
 | `hp_energy_thermal_heating_total` | `nrgheat` (kWh) | tester 9545.21 |
 | `hp_energy_thermal_dhw_total` | `dhw.nrg` (kWh) | tester 3083.65 |
 | `hp_power_electric` | `hpcurrpower` (W) | tester 420 |
-| `hp_power_thermal` | `hppower` | kW on boiler, W on the heatpump device; converted to W. Tester 2.1 kW = 2100 W |
+| `hp_power_thermal` | Change in `nrgtotal` over 10 min | Net average in W, marked as derived on the device. Requires a full window after startup, a missing reading, a long gap or an implausible counter jump. Includes heat removed during defrost. Boiler `hppower` is compressor power. A dedicated heatpump-only `hppower` remains supported on profiles without a heat meter. |
 | `hp_temperature_outdoor` | `outdoortemp` | tester 9.7 |
 | `hp_temperature_flow` / `_return` | `curflowtemp` / `rettemp` | tester 30.1 / 26.1 |
 | `hp_temperature_dhw` | `dhw.curtemp` | tester 55.8 |
@@ -508,7 +528,7 @@ device of the instance is pure PV (no role starting with `power_battery`, `energ
 asleep: every `power_*` role 0 W, every lifetime `energy_*` role at its last reading, every day counter (an
 `energy_*` role ending in `_today`) at its last reading on the local day of that reading and 0 on a later local
 day, every other role and vendor value unavailable. Above 5°, for an answer that cannot be read, or for a device
-with battery or grid values (a hybrid inverter feeds the house from its battery at night), the failure stays and
+with battery, grid or non-solar AC values (a hybrid inverter or battery-fed EZ1 `_b` can feed the house at night), the failure stays and
 the entities are unavailable.
 
 The last good reading of every device (identity, power roles, energy counters and the local day of that reading)
@@ -542,6 +562,7 @@ the installation entry that creates the system entities.
 | Zendure SolarFlow (zenSDK) | Local network (zenSDK HTTP API, IP address only) | `power_solar`, `power_solar_mppt_NN`, `power_inverter_ac_output`, `power_battery`, `power_battery_charge`, `power_battery_discharge`, `battery_soc`, `battery_pack_soc_NN`, `temperature_battery_pack_NN`, `temperature_inverter`; S-INV derives `energy_battery_charge_total` and `energy_battery_discharge_total` from the measured powers |
 | Hoymiles via OpenDTU | Local network (OpenDTU REST API) | per inverter: `power_solar`, `power_solar_mppt_NN`, `voltage_solar_mppt_NN`, `current_solar_mppt_NN`, `power_inverter_ac_output`, `voltage_grid`, `frequency_grid`, `temperature_inverter`, `energy_solar_today`, `energy_solar_total` |
 | Hoymiles DTU / HMS-W | Local network (DTU protobuf, hoymiles-wifi) | per inverter: `power_solar` (sum of ports), `power_solar_mppt_NN`, `voltage_solar_mppt_NN`, `current_solar_mppt_NN`, `power_inverter_ac_output`, `voltage_grid`, `frequency_grid`, `temperature_inverter`, `energy_solar_today`, `energy_solar_total` |
+| APsystems EZ1 | Local network (EZ1 local API, port 8050, Local Mode, GET only, read only) | PV firmware: `power_solar` (sum of both channels), `power_solar_mppt_NN`, `power_inverter_ac_output` and `power_ac_net` (= the same channel sum; `sinv_ac_source: device`), `energy_solar_total`, `energy_solar_today` (derived). Battery-input firmware (`_b`, locked to `ac_source = non_solar`): `power_inverter_ac_output`, `power_ac_net` (`sinv_ac_source: device_non_solar`), vendor channel/energy values (`p1_power`, `p2_power`, `te1_energy_total`, `te2_energy_total`, `ac_energy_total`), no solar roles, no night sleep, optional storage link to avoid double counting |
 | Hoymiles via AhoyDTU | Local network (AhoyDTU REST API, read without password) | per inverter: `power_solar`, `power_solar_mppt_NN`, `voltage_solar_mppt_NN`, `current_solar_mppt_NN`, `power_inverter_ac_output`, `voltage_grid`, `frequency_grid`, `temperature_inverter`, `energy_solar_today`, `energy_solar_total` |
 | KOSTAL PLENTICORE G2 | Local network (Modbus TCP, port 1502, unit 71, read only) | `power_solar`, `power_solar_mppt_NN`, `voltage_solar_mppt_NN`, `current_solar_mppt_NN`, `power_inverter_ac_output`, `voltage_grid`, `frequency_grid`, `power_house`, `power_solar_to_house`, `power_grid_to_house`, `power_battery_to_house`, `energy_house_total`, `energy_solar_total`, `battery_soc`, `battery_soh`, `temperature_battery`, `capacity_battery`, `power_battery`, `power_battery_charge`, `power_battery_discharge`, `energy_battery_charge_total`, `energy_battery_discharge_total` |
 | SolaX Hybrid / IES | Local network (Modbus TCP of the Pocket WiFi+LAN module, port 502, unit 1, read only) | `power_solar`, `power_solar_mppt_NN`, `voltage_solar_mppt_NN`, `current_solar_mppt_NN`, `power_inverter_ac_output`, `voltage_grid`, `frequency_grid`, `power_grid`, `power_grid_import`, `power_grid_export`, `energy_grid_import_total`, `energy_grid_export_total`, `power_house` (derived), `energy_solar_total`, `energy_solar_today`, `battery_soc`, `battery_soh`, `temperature_battery`, `capacity_battery`, `power_battery`, `power_battery_charge`, `power_battery_discharge`, `energy_battery_charge_total`, `energy_battery_discharge_total` |

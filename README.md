@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zara-Toorox/SFML-S-INV"><img src="https://img.shields.io/badge/version-12.0.0-blue.svg" alt="Version"></a>
+  <a href="https://github.com/Zara-Toorox/SFML-S-INV"><img src="https://img.shields.io/badge/version-14.0.0-blue.svg" alt="Version"></a>
   <a href="https://github.com/Zara-Toorox/SFML-S-INV"><img src="https://img.shields.io/badge/status-Early%20BETA-orange.svg" alt="Early BETA"></a>
   <a href="https://hacs.xyz/"><img src="https://img.shields.io/badge/HACS-Custom-orange.svg" alt="HACS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Proprietary%20Non--Commercial-green.svg" alt="License"></a>
@@ -140,6 +140,7 @@ Status: **tested** = runs on real devices; **protocol** = built from documentati
 | **Sungrow** hybrid SH / MG families | Modbus TCP | tested |
 | **Zendure** SolarFlow family | Local zenSDK | protocol |
 | **Hoymiles** via OpenDTU / AhoyDTU / DTU | Local | protocol |
+| **APsystems** EZ1 (Local Mode on, level Continuous; while Local Mode is on the device stops reporting to the APsystems cloud; no Local Mode in the app → update the firmware in the AP EasyPower app first; supports PV mode and `_b` battery-input firmware as a non-solar AC source with optional storage link to avoid double counting) | Local API, port 8050, read only | protocol |
 | **KOSTAL** PLENTICORE G2 | Modbus TCP | protocol |
 | **SolaX** Hybrid / IES / ULTRA | Modbus TCP | protocol |
 | **Huawei** SUN2000 + LUNA2000 | Modbus TCP | protocol |
